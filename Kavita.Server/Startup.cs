@@ -280,6 +280,7 @@ public class Startup
         {
             // We don't update the index.html in local as we don't serve from there
             UpdateBaseUrlInIndex(basePath);
+            PrecompressIndexHtml();
 
             // Update DB with what's in config
             var dataContext = serviceProvider.GetRequiredService<DataContext>();
@@ -316,6 +317,9 @@ public class Startup
 
         app.UseResponseCaching();
 
+        // Serve build-time precompressed .br/.gz siblings for static assets when present
+        app.UseMiddleware<PrecompressedStaticFilesMiddleware>();
+
         // Ensure static files is before our custom middleware stack
         app.UseStaticFiles(new StaticFileOptions
         {
@@ -326,7 +330,10 @@ public class Startup
                 Mappings =
                 {
                     [".bcmap"] = "application/octet-stream",
-                    [".ftl"] = "text/plain"
+                    [".ftl"] = "text/plain",
+                    // Precompressed sibling assets; the real content type is restored by
+                    // PrecompressedStaticFilesMiddleware when it rewrites the request
+                    [".br"] = "application/octet-stream"
                 }
             },
             HttpsCompression = HttpsCompressionMode.Compress,
@@ -589,6 +596,43 @@ public class Startup
                 return;
             }
             Log.Error(ex, "There was an error setting base url");
+        }
+    }
+
+    /// <summary>
+    /// Regenerates the max-quality precompressed siblings of index.html after it may have
+    /// been rewritten (e.g. base url injection), so the fallback route can serve them
+    /// instead of re-compressing the document at runtime on every request.
+    /// </summary>
+    private static void PrecompressIndexHtml()
+    {
+        try
+        {
+            var indexHtmlPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "index.html");
+            if (!File.Exists(indexHtmlPath)) return;
+            var source = File.ReadAllBytes(indexHtmlPath);
+
+            using (var brStream = new MemoryStream())
+            {
+                using (var brotli = new BrotliStream(brStream, CompressionLevel.SmallestSize, true))
+                {
+                    brotli.Write(source);
+                }
+                File.WriteAllBytes(indexHtmlPath + ".br", brStream.ToArray());
+            }
+
+            using (var gzStream = new MemoryStream())
+            {
+                using (var gzip = new GZipStream(gzStream, CompressionLevel.SmallestSize, true))
+                {
+                    gzip.Write(source);
+                }
+                File.WriteAllBytes(indexHtmlPath + ".gz", gzStream.ToArray());
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "There was an error precompressing index.html; runtime compression will be used");
         }
     }
 
