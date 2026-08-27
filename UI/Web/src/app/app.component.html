@@ -7,7 +7,9 @@
         </div>
       </div>
     }
-    <app-nav-header />
+    @defer (on idle) {
+      <app-nav-header />
+    }
 
     @let sideNavVisible = navService.sideNavVisibilitySignal();
     @let sideNavCollapsed = navService.sideNavCollapsedSignal();
@@ -16,9 +18,13 @@
     <div [ngClass]="{'closed' : sideNavCollapsed, 'content-wrapper': sideNavVisible}">
       @if (sideNavVisible) {
         @if(usePreferenceSideNav) {
-          <app-preference-nav />
+          @defer (on idle) {
+            <app-preference-nav />
+          }
         } @else {
-          <app-side-nav />
+          @defer (on idle) {
+            <app-side-nav />
+          }
         }
       }
 
