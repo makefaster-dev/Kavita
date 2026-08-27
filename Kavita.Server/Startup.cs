@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Hangfire;
 using HtmlAgilityPack;
@@ -60,8 +61,16 @@ using TaskScheduler = Kavita.Services.TaskScheduler;
 
 namespace Kavita.Server;
 
-public class Startup
+public partial class Startup
 {
+    /// <summary>
+    /// Matches the content hash the UI build embeds in output filenames
+    /// (e.g. chunk-ABC123XY.js, styles-ABC123XY.css, logo-ABC123XY.png), including
+    /// their precompressed .br/.gz siblings.
+    /// </summary>
+    [GeneratedRegex(@"-[A-Z0-9]{8}\.[a-z0-9.]+$", RegexOptions.None, 1000)]
+    private static partial Regex ImmutableAssetName();
+
     private readonly IConfiguration _config;
     private readonly IWebHostEnvironment _env;
 
@@ -280,6 +289,7 @@ public class Startup
         {
             // We don't update the index.html in local as we don't serve from there
             UpdateBaseUrlInIndex(basePath);
+            PrecompressIndexHtml();
 
             // Update DB with what's in config
             var dataContext = serviceProvider.GetRequiredService<DataContext>();
@@ -316,23 +326,33 @@ public class Startup
 
         app.UseResponseCaching();
 
+        // Serve build-time precompressed .br/.gz siblings for static assets when present
+        app.UseMiddleware<PrecompressedStaticFilesMiddleware>();
+
         // Ensure static files is before our custom middleware stack
         app.UseStaticFiles(new StaticFileOptions
         {
             // bcmap files needed for PDF reader localizations (https://github.com/Kareadita/Kavita/issues/2970)
             // ftl files are needed for PDF zoom options (https://github.com/Kareadita/Kavita/issues/3995)
-            ContentTypeProvider = new FileExtensionContentTypeProvider
+            ContentTypeProvider = new CompressedSiblingAwareContentTypeProvider(new FileExtensionContentTypeProvider
             {
                 Mappings =
                 {
                     [".bcmap"] = "application/octet-stream",
                     [".ftl"] = "text/plain"
                 }
-            },
+            }),
             HttpsCompression = HttpsCompressionMode.Compress,
             OnPrepareResponse = ctx =>
             {
-                ctx.Context.Response.Headers[HeaderNames.CacheControl] = "public,max-age=" + TimeSpan.FromHours(24);
+                // Build output uses content-hashed filenames (and the localization files are
+                // versioned by query string), so those can be cached forever; everything else
+                // gets a day. Note: TimeSpan stringification is not a valid max-age value.
+                var cacheControl = ImmutableAssetName().IsMatch(ctx.File.Name) ||
+                                   ctx.Context.Request.Path.StartsWithSegments("/assets/langs")
+                    ? "public,max-age=31536000,immutable"
+                    : "public,max-age=86400";
+                ctx.Context.Response.Headers[HeaderNames.CacheControl] = cacheControl;
                 ctx.Context.Response.Headers[Headers.RobotsTag] = "noindex,nofollow";
             }
         });
@@ -589,6 +609,43 @@ public class Startup
                 return;
             }
             Log.Error(ex, "There was an error setting base url");
+        }
+    }
+
+    /// <summary>
+    /// Regenerates the max-quality precompressed siblings of index.html after it may have
+    /// been rewritten (e.g. base url injection), so the fallback route can serve them
+    /// instead of re-compressing the document at runtime on every request.
+    /// </summary>
+    private static void PrecompressIndexHtml()
+    {
+        try
+        {
+            var indexHtmlPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "index.html");
+            if (!File.Exists(indexHtmlPath)) return;
+            var source = File.ReadAllBytes(indexHtmlPath);
+
+            using (var brStream = new MemoryStream())
+            {
+                using (var brotli = new BrotliStream(brStream, CompressionLevel.SmallestSize, true))
+                {
+                    brotli.Write(source);
+                }
+                File.WriteAllBytes(indexHtmlPath + ".br", brStream.ToArray());
+            }
+
+            using (var gzStream = new MemoryStream())
+            {
+                using (var gzip = new GZipStream(gzStream, CompressionLevel.SmallestSize, true))
+                {
+                    gzip.Write(source);
+                }
+                File.WriteAllBytes(indexHtmlPath + ".gz", gzStream.ToArray());
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "There was an error precompressing index.html; runtime compression will be used");
         }
     }
 

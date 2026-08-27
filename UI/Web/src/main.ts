@@ -24,13 +24,11 @@ import {provideTranslocoPersistTranslations} from '@jsverse/transloco-persist-tr
 import {HttpLoader} from "./httpLoader";
 import {clientInfoInterceptor} from "./app/_interceptors/client-info.interceptor";
 import {
-  PreloadAllModules,
   provideRouter,
   TitleStrategy,
   withComponentInputBinding,
   withInMemoryScrolling,
-  withNavigationErrorHandler,
-  withPreloading
+  withNavigationErrorHandler
 } from "@angular/router";
 import {KavitaTitleStrategy} from "./app/_services/kavita-title.strategy";
 import {routingErrorHandler} from "./app/_interceptors/routing-error.handler";
@@ -176,7 +174,6 @@ bootstrapApplication(AppComponent, {
         ),
         provideRouter(routes,
           withComponentInputBinding(),
-          withPreloading(PreloadAllModules),
           withInMemoryScrolling({scrollPositionRestoration: 'enabled'}),
           withNavigationErrorHandler(routingErrorHandler),
           ),
