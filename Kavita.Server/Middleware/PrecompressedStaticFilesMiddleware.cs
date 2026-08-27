@@ -31,7 +31,7 @@ public class PrecompressedStaticFilesMiddleware(RequestDelegate next, IHostEnvir
         {
             var path = context.Request.Path.Value ?? string.Empty;
             var extension = Path.GetExtension(path);
-            if (!string.IsNullOrEmpty(extension) && ContentTypeProvider.TryGetContentType(path, out var contentType))
+            if (!string.IsNullOrEmpty(extension) && ContentTypeProvider.TryGetContentType(path, out _))
             {
                 var encodings = context.Request.Headers.AcceptEncoding.ToString();
                 var encoding = encodings.Contains("br", StringComparison.OrdinalIgnoreCase) ? "br"
@@ -43,16 +43,11 @@ public class PrecompressedStaticFilesMiddleware(RequestDelegate next, IHostEnvir
                     var sibling = GetSibling(path, encoding == "br" ? ".br" : ".gz");
                     if (sibling != null)
                     {
+                        // The static-file middleware resolves the original asset's content
+                        // type from the compound extension (see CompressedSiblingAwareContentTypeProvider)
                         context.Request.Path = path + (encoding == "br" ? ".br" : ".gz");
                         context.Response.Headers.ContentEncoding = encoding;
                         context.Response.Headers[HeaderNames.Vary] = "Accept-Encoding";
-                        // The static-file middleware would infer the type from the .br/.gz
-                        // extension; restore the original asset's type once headers are sent.
-                        context.Response.OnStarting(() =>
-                        {
-                            context.Response.ContentType = contentType;
-                            return Task.CompletedTask;
-                        });
                     }
                 }
             }
